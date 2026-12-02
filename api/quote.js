@@ -5,6 +5,74 @@
  * visitor is told to phone instead of being thanked for nothing.
  */
 const { put } = require("@vercel/blob");
+const nodemailer = require("nodemailer");
+
+const ADMIN_URL = "https://www.multisurfaflex.com/admin.html";
+
+function esc(v){
+  return String(v == null ? "" : v)
+    .replace(/&/g,"&amp;").replace(/</g,"&lt;").replace(/>/g,"&gt;").replace(/"/g,"&quot;");
+}
+
+/* Emails the owner. Best-effort by design: the lead is already saved before
+ * this runs, so a mail failure must never fail the submission. */
+async function notify(rec){
+  const user = process.env.GMAIL_USER;
+  const pass = process.env.GMAIL_APP_PASSWORD;
+  const to   = process.env.NOTIFY_TO || user;
+  if (!user || !pass){ console.warn("notify skipped: GMAIL_USER / GMAIL_APP_PASSWORD not set"); return false; }
+
+  const rows = [
+    ["T\u00e9l\u00e9phone", rec.phone],
+    ["Courriel",   rec.email],
+    ["Ville",      rec.city],
+    ["Langue",     rec.language],
+    ["Service",    rec.application],
+    ["Superficie", rec.area_sqft ? rec.area_sqft + " pi\u00b2" : ""],
+    ["Couleur",    rec.colour]
+  ].filter(function(r){ return r[1]; });
+
+  const html =
+    '<div style="font-family:-apple-system,Segoe UI,Roboto,sans-serif;font-size:15px;color:#0F2437;line-height:1.5">'
+    + '<p style="margin:0 0 4px;font-size:13px;color:#77889A">Nouvelle demande de soumission</p>'
+    + '<h2 style="margin:0 0 14px;font-size:21px">' + esc(rec.name) + '</h2>'
+    + (rec.phone
+        ? '<p style="margin:0 0 16px"><a href="tel:' + esc(String(rec.phone).replace(/[^0-9+]/g,""))
+          + '" style="display:inline-block;background:#005187;color:#fff;text-decoration:none;'
+          + 'padding:12px 20px;border-radius:4px;font-weight:600">Appeler ' + esc(rec.phone) + '</a></p>'
+        : "")
+    + '<table cellpadding="0" cellspacing="0" style="border-collapse:collapse;margin:0 0 16px">'
+    + rows.map(function(r){
+        return '<tr><td style="padding:4px 18px 4px 0;color:#77889A;font-size:12px;'
+             + 'text-transform:uppercase;letter-spacing:.06em;vertical-align:top">' + esc(r[0]) + '</td>'
+             + '<td style="padding:4px 0;font-weight:600">' + esc(r[1]) + '</td></tr>';
+      }).join("")
+    + '</table>'
+    + (rec.notes ? '<p style="margin:0 0 16px;padding:12px 14px;background:#F4F8FB;border-radius:4px;'
+                 + 'white-space:pre-wrap">' + esc(rec.notes) + '</p>' : "")
+    + '<p style="margin:0;font-size:13px"><a href="' + ADMIN_URL + '" style="color:#0064AD">'
+    + 'Voir toutes les demandes \u2192</a></p></div>';
+
+  const text = "Nouvelle demande de soumission\n\n" + rec.name + "\n"
+    + rows.map(function(r){ return r[0] + ": " + r[1]; }).join("\n")
+    + (rec.notes ? "\n\nNotes:\n" + rec.notes : "")
+    + "\n\n" + ADMIN_URL;
+
+  const subject = "Demande \u2014 " + (rec.name || "sans nom")
+    + (rec.city ? " \u00b7 " + rec.city : "")
+    + (rec.application ? " \u00b7 " + rec.application : "");
+
+  const tx = nodemailer.createTransport({
+    service:"gmail", auth:{ user, pass },
+    connectionTimeout:8000, greetingTimeout:8000, socketTimeout:8000
+  });
+  await tx.sendMail({
+    from: '"Multisurfaflex \u2014 site web" <' + user + '>',
+    to, subject, text, html,
+    replyTo: rec.email || undefined
+  });
+  return true;
+}
 
 const FIELDS = ["name","phone","email","city","application","application_key",
                 "area_sqft","colour","notes","language","source","page",
@@ -52,5 +120,10 @@ module.exports = async function handler(req, res){
     res.status(502).json({error:"not stored"}); return;
   }
 
-  res.status(200).json({ok:true, stored:true});
+  /* saved — the lead is safe from here. Mail is a courtesy on top. */
+  let notified = false;
+  try { notified = await notify(rec); }
+  catch(e){ console.error("notify failed:", e && e.message); }
+
+  res.status(200).json({ok:true, stored:true, notified});
 };
