@@ -191,13 +191,6 @@ input:focus{outline:2px solid var(--terra); outline-offset:1px; border-color:var
     if(c.phone) acts += '<a class="call" href="'+esc(tel(c.phone))+'">Appeler '+esc(c.phone)+'</a>';
     if(c.email) acts += '<a href="mailto:'+esc(c.email)+'">Courriel</a>';
 
-    /* if the CRM hand-off failed, say so on the card — the lead is safe here
-       but it will not be in GoHighLevel */
-    var warn = c.forwarded_to_crm === false
-      ? '<div class="notes"><p style="color:var(--warn)">⚠ Non transmis au CRM'
-        + (c.crm_error ? " (" + esc(c.crm_error) + ")" : "") + '. La demande est conservée ici.</p></div>'
-      : "";
-
     return '<article class="card'+(fresh?" fresh":"")+'">'
       + '<div class="c-top"><h2 class="c-name">'+esc(c.name || "—")+'</h2>'
       + (fresh ? '<span class="c-new">Nouveau</span>' : "")
@@ -208,7 +201,6 @@ input:focus{outline:2px solid var(--terra); outline-offset:1px; border-color:var
             return '<div class="fact"><dt>'+esc(f[0])+'</dt><dd'+cls+'>'+esc(f[1])+'</dd></div>';
           }).join("") + '</dl>' : "")
       + (c.notes ? '<div class="notes"><p>'+esc(c.notes)+'</p></div>' : "")
-      + warn
       + '</article>';
   }
 

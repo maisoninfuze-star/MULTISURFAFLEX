@@ -1,13 +1,10 @@
-/* Receives the quote form, keeps a copy, forwards to GoHighLevel.
+/* Receives the quote form and stores it.
  *
- * Order matters: GHL is the critical path and runs first. Storing is
- * best-effort — if the blob write fails the lead still reaches the CRM,
- * which is exactly how the site behaved before this function existed.
+ * There is no CRM behind this any more, so the blob write IS the lead.
+ * It is the only copy, and a failed write has to fail the request so the
+ * visitor is told to phone instead of being thanked for nothing.
  */
 const { put } = require("@vercel/blob");
-
-const HOOK = "https://services.leadconnectorhq.com/hooks/A1Y2JfCdzrvuEDvZsXfy" +
-             "/webhook-trigger/4f46e334-c95a-4dcb-b843-685255b961a6";
 
 const FIELDS = ["name","phone","email","city","application","application_key",
                 "area_sqft","colour","notes","language","source","page",
@@ -40,20 +37,6 @@ module.exports = async function handler(req, res){
   rec.received_at = new Date().toISOString();
   rec.ip_country  = req.headers["x-vercel-ip-country"] || "";
 
-  let forwarded = false, ghlError = "";
-  try {
-    const r = await fetch(HOOK, {
-      method:"POST",
-      headers:{"Content-Type":"application/json"},
-      body: JSON.stringify(rec)
-    });
-    forwarded = r.ok;
-    if (!r.ok) ghlError = "HTTP " + r.status;
-  } catch(e){ ghlError = e.message; }
-  rec.forwarded_to_crm = forwarded;
-  if (ghlError) rec.crm_error = ghlError;
-
-  let stored = false;
   try {
     /* newest-first ordering for free: blob list is lexicographic by pathname,
        so store a descending timestamp key */
@@ -62,12 +45,12 @@ module.exports = async function handler(req, res){
     await put("requests/" + inv + "-" + rand + ".json", JSON.stringify(rec, null, 1), {
       access:"private", contentType:"application/json", addRandomSuffix:false
     });
-    stored = true;
   } catch(e){
+    /* the only copy failed to save — say so, so the form shows the phone
+       number instead of a false thank-you */
     console.error("blob write failed:", e && e.message);
+    res.status(502).json({error:"not stored"}); return;
   }
 
-  /* the submission counts as accepted if EITHER path kept it */
-  if (!forwarded && !stored){ res.status(502).json({error:"not stored"}); return; }
-  res.status(200).json({ok:true, forwarded, stored});
+  res.status(200).json({ok:true, stored:true});
 };
